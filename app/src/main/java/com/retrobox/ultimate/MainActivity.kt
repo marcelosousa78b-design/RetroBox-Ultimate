@@ -24,7 +24,10 @@ class MainActivity : Activity() {
     private lateinit var gamesList: LinearLayout
 
     private var games = mutableListOf<String>()
-
+    private var lastHatX = 0
+private var lastHatY = 0
+private var lastAxisX = 0
+private var lastAxisY = 0
     private val extensions = setOf(
         "nes", "sfc", "smc", "md", "gen",
         "gb", "gbc", "gba", "iso", "cue",
