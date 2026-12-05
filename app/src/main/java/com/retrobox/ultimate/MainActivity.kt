@@ -10,6 +10,8 @@ import android.graphics.drawable.GradientDrawable
 import android.view.Gravity
 import android.view.KeyEvent
 import android.view.View
+import android.view.InputDevice
+import android.view.MotionEvent
 import android.widget.*
 import androidx.documentfile.provider.DocumentFile
 
@@ -24,10 +26,10 @@ class MainActivity : Activity() {
     private lateinit var gamesList: LinearLayout
 
     private var games = mutableListOf<String>()
-    private var lastHatX = 0
-private var lastHatY = 0
-private var lastAxisX = 0
-private var lastAxisY = 0
+
+    private var lastX = 0
+    private var lastY = 0
+
     private val extensions = setOf(
         "nes", "sfc", "smc", "md", "gen",
         "gb", "gbc", "gba", "iso", "cue",
@@ -37,8 +39,13 @@ private var lastAxisY = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
         createInterface()
         loadSavedStorage()
+
+        root.post {
+            root.focusables.firstOrNull()?.requestFocus()
+        }
     }
 
     private fun createInterface() {
@@ -49,9 +56,13 @@ private var lastAxisY = 0
             setBackgroundColor(Color.rgb(16, 19, 29))
             isFocusable = true
             isFocusableInTouchMode = true
+            descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
         }
 
-        val scroll = ScrollView(this)
+        val scroll = ScrollView(this).apply {
+            isFocusable = false
+            isFocusableInTouchMode = false
+        }
 
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -120,6 +131,7 @@ private var lastAxisY = 0
         content.addView(footer)
 
         scroll.addView(content)
+
         root.addView(
             scroll,
             LinearLayout.LayoutParams(-1, -1)
@@ -172,6 +184,123 @@ private var lastAxisY = 0
         )
     }
 
+    // CONTROLE REMOTO E TECLADO
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+
+        if (event.action != KeyEvent.ACTION_DOWN) {
+            return super.dispatchKeyEvent(event)
+        }
+
+        when (event.keyCode) {
+
+            KeyEvent.KEYCODE_DPAD_UP,
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_LEFT,
+            KeyEvent.KEYCODE_DPAD_RIGHT -> {
+
+                val focused = currentFocus
+
+                if (focused == null) {
+                    root.focusables.firstOrNull()?.requestFocus()
+                    return true
+                }
+
+                val direction = when (event.keyCode) {
+                    KeyEvent.KEYCODE_DPAD_UP -> View.FOCUS_UP
+                    KeyEvent.KEYCODE_DPAD_DOWN -> View.FOCUS_DOWN
+                    KeyEvent.KEYCODE_DPAD_LEFT -> View.FOCUS_LEFT
+                    else -> View.FOCUS_RIGHT
+                }
+
+                val next = focused.focusSearch(direction)
+
+                if (next != null) {
+                    next.requestFocus()
+                }
+
+                return true
+            }
+
+            KeyEvent.KEYCODE_DPAD_CENTER,
+            KeyEvent.KEYCODE_ENTER,
+            KeyEvent.KEYCODE_NUMPAD_ENTER,
+            KeyEvent.KEYCODE_BUTTON_A -> {
+
+                currentFocus?.performClick()
+                return true
+            }
+
+            KeyEvent.KEYCODE_BUTTON_B,
+            KeyEvent.KEYCODE_ESCAPE -> {
+
+                onBackPressed()
+                return true
+            }
+        }
+
+        return super.dispatchKeyEvent(event)
+    }
+
+    // JOYSTICK ANALÓGICO E DIRECIONAL
+
+    override fun onGenericMotionEvent(event: MotionEvent): Boolean {
+
+        if (event.action != MotionEvent.ACTION_MOVE) {
+            return super.onGenericMotionEvent(event)
+        }
+
+        if ((event.source and InputDevice.SOURCE_CLASS_JOYSTICK) == 0) {
+            return super.onGenericMotionEvent(event)
+        }
+
+        val hatX = event.getAxisValue(MotionEvent.AXIS_HAT_X)
+        val hatY = event.getAxisValue(MotionEvent.AXIS_HAT_Y)
+
+        val axisX = event.getAxisValue(MotionEvent.AXIS_X)
+        val axisY = event.getAxisValue(MotionEvent.AXIS_Y)
+
+        val x = when {
+            hatX > 0.5f -> 1
+            hatX < -0.5f -> -1
+            axisX > 0.5f -> 1
+            axisX < -0.5f -> -1
+            else -> 0
+        }
+
+        val y = when {
+            hatY > 0.5f -> 1
+            hatY < -0.5f -> -1
+            axisY > 0.5f -> 1
+            axisY < -0.5f -> -1
+            else -> 0
+        }
+
+        if (x != lastX || y != lastY) {
+
+            if (x != 0) {
+                val direction =
+                    if (x > 0) View.FOCUS_RIGHT else View.FOCUS_LEFT
+
+                currentFocus?.focusSearch(direction)?.requestFocus()
+            }
+
+            if (y != 0) {
+                val direction =
+                    if (y > 0) View.FOCUS_DOWN else View.FOCUS_UP
+
+                currentFocus?.focusSearch(direction)?.requestFocus()
+            }
+        }
+
+        lastX = x
+        lastY = y
+
+        return true
+    }
+
+    // ARMAZENAMENTO
+
     private fun chooseStorage() {
 
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
@@ -207,6 +336,7 @@ private var lastAxisY = 0
             )
 
             try {
+
                 contentResolver.takePersistableUriPermission(
                     uri,
                     flags
@@ -220,12 +350,15 @@ private var lastAxisY = 0
                 scanStorage()
 
             } catch (e: Exception) {
-                message("O Android não permitiu guardar o acesso. Tente selecionar novamente.")
+                message(
+                    "O Android não permitiu guardar o acesso. Tente selecionar novamente."
+                )
             }
         }
     }
 
     private fun loadSavedStorage() {
+
         if (prefs.getString("storage_uri", null) != null) {
             scanStorage()
         }
@@ -236,7 +369,8 @@ private var lastAxisY = 0
         val saved = prefs.getString("storage_uri", null)
 
         if (saved == null) {
-            status.text = "Selecione uma pasta no USB, SD ou armazenamento interno."
+            status.text =
+                "Selecione uma pasta no USB, SD ou armazenamento interno."
             return
         }
 
@@ -246,7 +380,8 @@ private var lastAxisY = 0
             val folder = DocumentFile.fromTreeUri(this, uri)
 
             if (folder == null || !folder.canRead()) {
-                status.text = "Acesso perdido. Selecione novamente a pasta."
+                status.text =
+                    "Acesso perdido. Selecione novamente a pasta."
                 return
             }
 
@@ -277,9 +412,11 @@ private var lastAxisY = 0
 
                 if (file.isDirectory) {
                     scanFolder(file, depth + 1)
+
                 } else {
 
                     val name = file.name ?: continue
+
                     val ext = name.substringAfterLast(
                         '.',
                         ""
@@ -296,11 +433,14 @@ private var lastAxisY = 0
         }
     }
 
+    // BIBLIOTECA
+
     private fun renderGames() {
 
         gamesList.removeAllViews()
 
         if (games.isEmpty()) {
+
             val empty = TextView(this).apply {
                 text = "Nenhum jogo encontrado."
                 textSize = 16f
@@ -333,6 +473,7 @@ private var lastAxisY = 0
     }
 
     private fun showGames() {
+
         scanStorage()
 
         if (games.isEmpty()) {
@@ -381,6 +522,8 @@ private var lastAxisY = 0
             .show()
     }
 
+    // CONFIGURAÇÕES
+
     private fun showSettings() {
 
         val options = arrayOf(
@@ -396,15 +539,10 @@ private var lastAxisY = 0
             .setItems(options) { _, position ->
 
                 when (position) {
-
                     0 -> interfaceSettings()
-
                     1 -> controlSettings()
-
                     2 -> librarySettings()
-
                     3 -> storageSettings()
-
                     4 -> about()
                 }
             }
@@ -424,11 +562,14 @@ private var lastAxisY = 0
             .setPositiveButton(
                 if (large) "Desativar" else "Ativar"
             ) { _, _ ->
+
                 prefs.edit()
                     .putBoolean("large_text", !large)
                     .apply()
 
-                message("Preferência salva. A interface será atualizada em uma próxima versão.")
+                message(
+                    "Preferência salva. A interface será atualizada em uma próxima versão."
+                )
             }
             .setNegativeButton("Fechar", null)
             .show()
@@ -443,7 +584,7 @@ private var lastAxisY = 0
                 "• Setas: navegar\n" +
                 "• OK / Enter: selecionar\n" +
                 "• Voltar: retornar\n\n" +
-                "Use um controle com teclas direcionais ou um joystick que envie comandos DPAD ao Android."
+                "Compatível com controles que enviam comandos DPAD ao Android e joysticks com eixos direcionais."
             )
             .setPositiveButton("OK", null)
             .show()
@@ -481,14 +622,21 @@ private var lastAxisY = 0
                 chooseStorage()
             }
             .setNeutralButton("Remover acesso") { _, _ ->
-                prefs.edit().remove("storage_uri").apply()
+
+                prefs.edit()
+                    .remove("storage_uri")
+                    .apply()
+
                 games.clear()
                 renderGames()
+
                 status.text = "Armazenamento removido."
             }
             .setNegativeButton("Fechar", null)
             .show()
     }
+
+    // EMULADORES
 
     private fun showEmulators() {
 
@@ -501,6 +649,7 @@ private var lastAxisY = 0
         )
 
         val installed = known.filter { packageName ->
+
             try {
                 packageManager.getPackageInfo(packageName, 0)
                 true
@@ -538,6 +687,7 @@ private var lastAxisY = 0
     }
 
     private fun message(text: String) {
+
         Toast.makeText(
             this,
             text,
